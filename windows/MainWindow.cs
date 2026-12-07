@@ -1,0 +1,532 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyInformationalVersion("1.3.0")]
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main()
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new ConverterWindow());
+    }
+}
+
+internal sealed class ConverterWindow : Form
+{
+    internal static readonly Color Ink = Color.FromArgb(20, 33, 59);
+    internal static readonly Color Muted = Color.FromArgb(75, 94, 125);
+    internal static readonly Color Blue = Color.FromArgb(26, 75, 224);
+    internal static readonly Color Line = Color.FromArgb(184, 202, 231);
+    private static readonly Color Paper = Color.FromArgb(249, 251, 255);
+    private static readonly Color Mist = Color.FromArgb(234, 241, 255);
+    private static readonly Color ErrorInk = Color.FromArgb(147, 41, 62);
+
+    private readonly FileDropButton drop;
+    private readonly Button cache;
+    private readonly TextBox folder;
+    private readonly Button browse;
+    private readonly Button convert;
+    private readonly Button openFolder;
+    private readonly Label status;
+    private readonly Label percent;
+    private readonly ProgressTrack progress;
+    private string[] sources = new string[0];
+    private string saved;
+    private bool busy;
+    private bool closeWhenFinished;
+
+    internal ConverterWindow()
+    {
+        SuspendLayout();
+        Text = "音轨转换";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Font = new Font("Microsoft YaHei UI", 9F);
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        BackColor = Paper;
+        ForeColor = Ink;
+        ClientSize = new Size(458, 363);
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowOnly;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        AllowDrop = true;
+
+        var layout = new TableLayoutPanel {
+            Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(19, 14, 19, 12),
+            ColumnCount = 2, RowCount = 8, GrowStyle = TableLayoutPanelGrowStyle.FixedSize
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int row = 0; row < 7; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 8));
+        Controls.Add(layout);
+
+        var header = new TableLayoutPanel { ColumnCount = 4, RowCount = 1, Dock = DockStyle.Fill,
+            AutoSize = true, Margin = Padding.Empty };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var mark = new PictureBox { Size = new Size(31, 31), Margin = new Padding(0, 2, 10, 2),
+            Image = Icon == null ? null : Icon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom };
+        var title = PlainLabel("NCM / UC 转 MP3");
+        title.Font = new Font(Font.FontFamily, 15F, FontStyle.Bold);
+        var rate = PlainLabel("320 kbps");
+        rate.ForeColor = Muted;
+        rate.Anchor = AnchorStyles.Right;
+        var about = SimpleButton("关于", 59, 30);
+        about.Anchor = AnchorStyles.Right;
+        about.Margin = new Padding(10, 0, 0, 0);
+        about.Click += delegate {
+            MessageBox.Show(this, "版本 " + Application.ProductVersion + "\n\n"
+                + "批量将 .ncm 和 .uc 转为 320 kbps MP3。\n"
+                + "支持查找网易云缓存、查看歌手和检查缓存完整性。\n"
+                + "音频转换在本机完成。", "关于音轨转换", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+        header.Controls.Add(mark, 0, 0);
+        header.Controls.Add(title, 1, 0);
+        header.Controls.Add(rate, 2, 0);
+        header.Controls.Add(about, 3, 0);
+        AddWideRow(layout, header, 0);
+
+        drop = new FileDropButton { Height = 98, Dock = DockStyle.Fill, Margin = new Padding(0, 8, 0, 0),
+            AllowDrop = true, TabIndex = 0 };
+        drop.Click += delegate { ChooseFile(); };
+        drop.DragEnter += OnEnterFile;
+        drop.DragLeave += delegate { drop.Highlight = false; };
+        drop.DragDrop += OnDropFile;
+        DragEnter += OnEnterFile;
+        DragLeave += delegate { drop.Highlight = false; };
+        DragDrop += OnDropFile;
+        AddWideRow(layout, drop, 1);
+
+        cache = SimpleButton("网易云缓存", 0, 33);
+        cache.Dock = DockStyle.Fill;
+        cache.Margin = new Padding(0, 7, 0, 0);
+        cache.Click += delegate {
+            using (var window = new CacheWindow(CacheLibrary.Locations(), Icon))
+                if (window.ShowDialog(this) == DialogResult.OK) SelectFiles(window.SelectedPaths);
+            UpdateCacheLocation();
+        };
+        AddWideRow(layout, cache, 2);
+        Shown += delegate { UpdateCacheLocation(); };
+
+        var folderLabel = PlainLabel("保存目录");
+        folderLabel.Margin = new Padding(0, 11, 0, 6);
+        AddWideRow(layout, folderLabel, 3);
+
+        folder = new TextBox { Text = DefaultFolder(), BorderStyle = BorderStyle.None,
+            BackColor = Color.White, ForeColor = Ink, AccessibleName = "保存目录", TabIndex = 0 };
+        var pathBox = new Panel {
+            Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(9, 7, 9, 7),
+            Margin = new Padding(0, 0, 8, 0), Size = new Size(0, 36),
+            MinimumSize = new Size(0, 36), TabIndex = 1
+        };
+        pathBox.Paint += delegate(object sender, PaintEventArgs e) {
+            using (var border = new Pen(folder.Focused ? Blue : Line))
+                e.Graphics.DrawRectangle(border, 0, 0, pathBox.ClientSize.Width - 1, pathBox.ClientSize.Height - 1);
+        };
+        pathBox.Layout += delegate {
+            int width = Math.Max(0, pathBox.ClientSize.Width - pathBox.Padding.Horizontal);
+            int height = folder.PreferredHeight;
+            folder.SetBounds(pathBox.Padding.Left, Math.Max(2, (pathBox.ClientSize.Height - height) / 2), width, height);
+        };
+        folder.Enter += delegate { pathBox.Invalidate(); };
+        folder.Leave += delegate { pathBox.Invalidate(); };
+        folder.FontChanged += delegate { pathBox.MinimumSize = new Size(0, folder.PreferredHeight + pathBox.Padding.Vertical); };
+        pathBox.Controls.Add(folder);
+        layout.Controls.Add(pathBox, 0, 4);
+        browse = SimpleButton("选目录", 77, 36);
+        browse.TabIndex = 2;
+        browse.Click += delegate { ChooseFolder(); };
+        layout.Controls.Add(browse, 1, 4);
+        convert = SimpleButton("转换为 MP3", 0, 39);
+        convert.Margin = new Padding(0, 14, 0, 0);
+        convert.Dock = DockStyle.Fill;
+        convert.TabIndex = 3;
+        convert.Click += async delegate { await StartConversion(); };
+        AcceptButton = convert;
+        AddWideRow(layout, convert, 5);
+
+        var footer = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Height = 33,
+            Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        status = PlainLabel("");
+        status.AutoSize = false;
+        status.Dock = DockStyle.Fill;
+        status.AutoEllipsis = true;
+        footer.Controls.Add(status, 0, 0);
+        var actions = new Panel { Width = 103, Height = 33, Margin = Padding.Empty };
+        percent = PlainLabel("");
+        percent.AutoSize = false;
+        percent.Dock = DockStyle.Fill;
+        percent.ForeColor = Blue;
+        percent.TextAlign = ContentAlignment.MiddleRight;
+        progress = new ProgressTrack { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 1),
+            Visible = false, AccessibleName = "转换进度" };
+        openFolder = SimpleButton("打开文件夹", 103, 33);
+        openFolder.Dock = DockStyle.Fill;
+        openFolder.Visible = false;
+        openFolder.TabIndex = 4;
+        openFolder.Click += delegate { OpenResultFolder(); };
+        actions.Controls.Add(percent);
+        actions.Controls.Add(openFolder);
+        openFolder.BringToFront();
+        footer.Controls.Add(actions, 1, 0);
+        AddWideRow(layout, footer, 6);
+        AddWideRow(layout, progress, 7);
+
+        FormClosing += delegate(object sender, FormClosingEventArgs e) {
+            if (busy && e.CloseReason == CloseReason.UserClosing) {
+                closeWhenFinished = true;
+                e.Cancel = true;
+            }
+        };
+        RefreshControls();
+        ResumeLayout(false);
+    }
+
+    private static string DefaultFolder()
+    {
+        const string name = "MP3-320kbps";
+        var location = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
+        for (int level = 0; level < 3 && location != null; level++, location = location.Parent)
+        {
+            string existing = Path.Combine(location.FullName, name);
+            if (Directory.Exists(existing)) return existing;
+        }
+        string music = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
+        return Path.Combine(string.IsNullOrEmpty(music)
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : music, name);
+    }
+
+    private void UpdateCacheLocation()
+    {
+        string[] locations = CacheLibrary.Locations();
+        cache.Text = locations.Length == 0 ? "网易云缓存" : "网易云缓存 · 已找到目录";
+        cache.AccessibleDescription = locations.Length == 0 ? "选择网易云缓存文件夹" : locations[0];
+    }
+
+    private static void AddWideRow(TableLayoutPanel layout, Control control, int row)
+    {
+        layout.Controls.Add(control, 0, row);
+        layout.SetColumnSpan(control, 2);
+    }
+
+    private static Label PlainLabel(string label)
+    {
+        return new Label { Text = label, AutoSize = true, Margin = Padding.Empty,
+            Anchor = AnchorStyles.Left, TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = Ink, UseMnemonic = false };
+    }
+
+    internal static Button SimpleButton(string label, int width, int height)
+    {
+        var button = new Button { Text = label, MinimumSize = new Size(width, height),
+            Size = new Size(width, height), Margin = Padding.Empty,
+            FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Ink,
+            UseVisualStyleBackColor = false, Cursor = Cursors.Hand };
+        button.FlatAppearance.BorderColor = Line;
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(239, 245, 255);
+        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(219, 231, 255);
+        return button;
+    }
+
+    private void RefreshControls()
+    {
+        drop.Enabled = !busy;
+        cache.Enabled = !busy;
+        folder.Enabled = !busy;
+        browse.Enabled = !busy;
+        convert.Enabled = !busy && sources.Length != 0;
+        convert.Text = busy ? "转换中…" : sources.Length > 1 ? "批量转换 " + sources.Length + " 个文件" : "转换为 MP3";
+        convert.BackColor = convert.Enabled ? Blue : Mist;
+        convert.ForeColor = convert.Enabled ? Color.White : Muted;
+        convert.FlatAppearance.BorderColor = convert.BackColor;
+        convert.FlatAppearance.MouseOverBackColor = Color.FromArgb(21, 60, 187);
+        convert.FlatAppearance.MouseDownBackColor = Color.FromArgb(18, 48, 147);
+    }
+
+    private void ChooseFile()
+    {
+        if (busy) return;
+        using (var dialog = new OpenFileDialog { Title = "选择音频文件",
+            Filter = "网易云音乐文件 (*.ncm;*.uc)|*.ncm;*.uc", Multiselect = true,
+            CheckFileExists = true, RestoreDirectory = true })
+        {
+            if (dialog.ShowDialog(this) == DialogResult.OK) SelectFiles(dialog.FileNames);
+        }
+    }
+
+    private void ChooseFolder()
+    {
+        using (var dialog = new FolderBrowserDialog { Description = "选择 MP3 保存目录",
+            ShowNewFolderButton = true, SelectedPath = folder.Text.Trim().Trim('"') })
+        {
+            if (dialog.ShowDialog(this) == DialogResult.OK) folder.Text = dialog.SelectedPath;
+        }
+    }
+
+    private void OnEnterFile(object sender, DragEventArgs args)
+    {
+        string[] files = args.Data == null ? null : args.Data.GetData(DataFormats.FileDrop) as string[];
+        bool accept = !busy && files != null && files.Any(AudioConverter.Supported);
+        args.Effect = accept ? DragDropEffects.Copy : DragDropEffects.None;
+        drop.Highlight = accept;
+    }
+
+    private void OnDropFile(object sender, DragEventArgs args)
+    {
+        drop.Highlight = false;
+        if (busy || args.Data == null) return;
+        string[] files = args.Data.GetData(DataFormats.FileDrop) as string[];
+        if (files != null) SelectFiles(files);
+    }
+
+    private void SelectFiles(string[] paths)
+    {
+        var distinct = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var valid = distinct.Where(path => AudioConverter.Supported(path) && File.Exists(path)).ToArray();
+        if (valid.Length == 0)
+        {
+            ShowError("请选择 .ncm 或 .uc 音频文件。");
+            return;
+        }
+        sources = valid;
+        saved = null;
+        drop.FileName = valid.Length == 1 ? Path.GetFileName(valid[0]) : "已选择 " + valid.Length + " 个文件";
+        status.ForeColor = Muted;
+        status.Text = valid.Length < distinct.Length ? "已跳过不可用或不支持的文件。" : "";
+        percent.Text = "";
+        progress.Visible = false;
+        openFolder.Visible = false;
+        RefreshControls();
+    }
+
+    private async Task StartConversion()
+    {
+        if (busy || sources.Length == 0) return;
+        string directory = folder.Text.Trim().Trim('"');
+        if (directory.Length == 0)
+        {
+            ShowError("请输入或选择保存目录。");
+            folder.Focus();
+            return;
+        }
+        try
+        {
+            if (string.Equals(directory, DefaultFolder(), StringComparison.OrdinalIgnoreCase))
+                Directory.CreateDirectory(directory);
+            if (!Path.IsPathRooted(directory) || !Directory.Exists(directory))
+            {
+                ShowError("保存目录不存在，请重新选择。");
+                folder.Focus();
+                return;
+            }
+        }
+        catch (Exception error)
+        {
+            if (!(error is IOException) && !(error is UnauthorizedAccessException)
+                && !(error is ArgumentException) && !(error is NotSupportedException)) throw;
+            ShowError("无法打开保存目录，请重新选择。");
+            return;
+        }
+        string[] input = sources;
+        busy = true;
+        saved = null;
+        openFolder.Visible = false;
+        status.ForeColor = Muted;
+        status.Text = "正在读取音频";
+        percent.Text = "0%";
+        progress.Value = 0;
+        progress.Visible = true;
+        RefreshControls();
+
+        try
+        {
+            int previous = -1;
+            string previousMessage = null;
+            var outcome = await Task.Run(() => ConversionBatch.Run(input, directory, (value, message) =>
+            {
+                if (value == previous && message == previousMessage) return;
+                previous = value;
+                previousMessage = message;
+                BeginInvoke((Action)delegate {
+                    if (!busy) return;
+                    progress.Value = value;
+                    percent.Text = value + "%";
+                    status.Text = message;
+                });
+            }));
+            saved = outcome.LastOutput;
+            status.Text = input.Length == 1
+                ? (saved == null ? outcome.Errors[0] : "已保存 " + Path.GetFileName(saved))
+                : "已转换 " + outcome.Converted + "/" + input.Length + " 个文件"
+                    + (outcome.Errors.Count == 0 ? "" : " · " + outcome.Errors.Count + " 个失败");
+            status.ForeColor = outcome.Errors.Count == 0 ? Ink : ErrorInk;
+            percent.Text = "";
+            progress.Visible = false;
+            openFolder.Visible = saved != null;
+            if (input.Length > 1 && outcome.Errors.Count != 0 && !closeWhenFinished) ShowBatchErrors(outcome);
+        }
+        catch (Exception) { ShowError("转换失败，请重新选择音频后再试。"); }
+        finally
+        {
+            busy = false;
+            progress.Visible = false;
+            RefreshControls();
+            if (closeWhenFinished) Close();
+        }
+    }
+
+    private void ShowBatchErrors(ConversionBatch outcome)
+    {
+        using (var window = new Form { Text = "转换失败的文件", ClientSize = new Size(490, 240),
+            StartPosition = FormStartPosition.CenterParent, Font = Font, Icon = Icon })
+        {
+            var list = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true,
+                ScrollBars = ScrollBars.Vertical, Text = string.Join(Environment.NewLine, outcome.Errors) };
+            window.Controls.Add(list);
+            window.ShowDialog(this);
+        }
+    }
+
+    private void ShowError(string message)
+    {
+        status.ForeColor = ErrorInk;
+        status.Text = message;
+        percent.Text = "";
+        progress.Visible = false;
+        openFolder.Visible = false;
+    }
+
+    private void OpenResultFolder()
+    {
+        if (saved == null) return;
+        try { Process.Start(new ProcessStartInfo(Path.GetDirectoryName(saved)) { UseShellExecute = true }); }
+        catch (Exception) { ShowError("无法打开保存目录。"); }
+    }
+}
+
+internal sealed class FileDropButton : Button
+{
+    private bool highlight;
+    private bool hover;
+    private string fileName;
+
+    internal FileDropButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        FlatStyle = FlatStyle.Flat;
+        Cursor = Cursors.Hand;
+        UseMnemonic = false;
+        AccessibleName = "拖入或选择 NCM 或 UC 文件";
+        AccessibleDescription = "将文件拖入这里，或按回车打开文件选择器。";
+    }
+
+    internal bool Highlight
+    {
+        set { if (highlight != value) { highlight = value; Invalidate(); } }
+    }
+
+    internal string FileName
+    {
+        set
+        {
+            fileName = value;
+            AccessibleName = string.IsNullOrEmpty(value) ? "选择音频文件" : "更换文件，已选择 " + value;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        float scale = g.DpiX / 96F;
+        g.Clear(Parent.BackColor);
+        bool lit = Enabled && (highlight || hover);
+        bool hasFile = !string.IsNullOrEmpty(fileName);
+        Color outline = lit || Focused ? ConverterWindow.Blue : ConverterWindow.Line;
+        Color fill = lit || hasFile ? Color.FromArgb(236, 243, 255) : Color.White;
+        using (var brush = new SolidBrush(fill)) g.FillRectangle(brush, ClientRectangle);
+        var border = new Rectangle(0, 0, Width - 1, Height - 1);
+        using (var pen = new Pen(outline))
+        {
+            if (!hasFile && !Focused) pen.DashStyle = DashStyle.Dash;
+            g.DrawRectangle(pen, border);
+        }
+
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float x = Width / 2F, y = 23 * scale;
+        using (var brush = new SolidBrush(Color.FromArgb(226, 236, 255)))
+            g.FillEllipse(brush, x - 14 * scale, y - 14 * scale, 28 * scale, 28 * scale);
+        using (var pen = new Pen(ConverterWindow.Blue, 1.5F * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            g.DrawLine(pen, x, y - 6 * scale, x, y + 3 * scale);
+            g.DrawLines(pen, new[] { new PointF(x - 3 * scale, y - 3 * scale),
+                new PointF(x, y - 6 * scale), new PointF(x + 3 * scale, y - 3 * scale) });
+            g.DrawLines(pen, new[] { new PointF(x - 6 * scale, y + 2 * scale),
+                new PointF(x - 6 * scale, y + 7 * scale), new PointF(x + 6 * scale, y + 7 * scale),
+                new PointF(x + 6 * scale, y + 2 * scale) });
+        }
+        var flags = TextFormatFlags.EndEllipsis | TextFormatFlags.HorizontalCenter
+            | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+        int margin = (int)(12 * scale);
+        using (var bold = new Font(Font, FontStyle.Bold))
+            TextRenderer.DrawText(g, hasFile ? fileName : "拖入 .ncm 或 .uc 文件", bold,
+                new Rectangle(margin, (int)(41 * scale), Width - 2 * margin, (int)(23 * scale)),
+                ConverterWindow.Ink, flags);
+        TextRenderer.DrawText(g, hasFile ? "点击更换文件" : "点击选择文件 · 可多选", Font,
+            new Rectangle(margin, (int)(64 * scale), Width - 2 * margin, (int)(22 * scale)),
+            ConverterWindow.Muted, flags);
+        if (Focused && ShowFocusCues)
+        {
+            border.Inflate(-3, -3);
+            ControlPaint.DrawFocusRectangle(g, border);
+        }
+    }
+}
+
+internal sealed class ProgressTrack : Control
+{
+    private int value;
+
+    internal ProgressTrack()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        AccessibleRole = AccessibleRole.ProgressBar;
+    }
+
+    internal int Value
+    {
+        set { this.value = Math.Max(0, Math.Min(100, value)); Invalidate(); }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        using (var track = new SolidBrush(Color.FromArgb(215, 228, 250)))
+        using (var filled = new SolidBrush(ConverterWindow.Blue))
+        {
+            e.Graphics.FillRectangle(track, ClientRectangle);
+            e.Graphics.FillRectangle(filled, 0, 0, Width * value / 100, Height);
+        }
+    }
+}

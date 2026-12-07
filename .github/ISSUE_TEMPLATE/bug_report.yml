@@ -1,0 +1,30 @@
+name: 报告问题
+description: 报告转换失败、缓存列表或界面问题
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 平台
+      options:
+        - Windows x64
+        - Android
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 程序版本和系统版本
+      placeholder: 1.3.0 / Windows 11 或 Android 12
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤和实际结果
+      description: 写下相关操作、文件扩展名和错误提示。截图可遮住私人目录或个人信息。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你预期的结果

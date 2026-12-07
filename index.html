@@ -1,0 +1,150 @@
+<!doctype html>
+<!-- Software · collage · white-link-blue · Funnel · topglow · cursor-spotlight -->
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="solid" data-motion data-ground="sky">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="site-kind" content="software">
+  <meta name="page-type" content="software">
+  <meta name="description" content="将网易云音乐的 NCM 下载文件或 UC 播放缓存转换成 320 kbps MP3。">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f4f8fe">
+  <meta property="og:title" content="音轨转换">
+  <meta property="og:description" content="将网易云音乐的 NCM 和 UC 音频转成 320 kbps MP3。">
+  <meta property="og:type" content="website">
+  <title>音轨转换 · NCM 和 UC 转 MP3</title>
+  <link rel="icon" href="/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/assets/motion/motion.css">
+  <script src="/entrance.js"></script>
+  <script src="/app.js" defer></script>
+  <script src="/assets/motion/motion.js" type="module"></script>
+  <script src="/assets/moments/moments.js" type="module"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
+    <symbol id="icon-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h4m-8.5 8.2v-3.8m3 5.3v-6.8m3 5.3v-3.8"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.1l2 2h8.9A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 7"/></symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="icon-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v4.5m0 3.4h.01"/></symbol>
+    <symbol id="icon-signal" viewBox="0 0 24 24"><path d="M3 12h3l2.4-6 3.4 12 3-10.2 2.2 4.2H21"/></symbol>
+  </svg>
+
+  <header class="nav topbar">
+    <div class="wrap nav__bar topbar-inner">
+      <a class="skip-link" href="#workspace">跳到转换区</a>
+      <a href="#main" class="nav__logo wordmark">
+        <img src="/app-icon.svg" alt="" width="36" height="36">
+        <span>音轨转换</span>
+      </a>
+      <button id="mobile-settings" class="outline-button settings-trigger" type="button" hidden>设置</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero hero--collage" data-enter aria-labelledby="title">
+      <div class="wrap">
+        <div class="hero-text grid hero__grid hero-grid">
+        <div class="hero__text span-5">
+          <h1 id="title">音频<span>转 MP3</span></h1>
+          <p class="hero__lead">支持网易云音乐的 NCM 下载文件和 UC 播放缓存。</p>
+        </div>
+
+        <div class="workbench hero__art span-6 start-7" data-moment="cursor-spotlight"
+             data-moment-opts='{"rest":[0.73,0.22],"radius":420}' data-enter-media>
+          <svg class="signal-art" viewBox="0 0 660 152" preserveAspectRatio="none" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="signal-stroke">
+                <stop stop-color="#5680dd" stop-opacity=".08"/>
+                <stop offset=".48" stop-color="#5680dd" stop-opacity=".54"/>
+                <stop offset="1" stop-color="#5680dd" stop-opacity=".12"/>
+              </linearGradient>
+            </defs>
+            <path d="M0 84h660" stroke="#5577c2" stroke-opacity=".19" stroke-dasharray="3 6"/>
+            <path d="M0 84h54l6-8 10 15 11-21 11 28 10-17 10 3h42l12-10 12 23 11-47 14 56 11-30 9 8h41l11-11 9 24 14-61 14 87 13-66 11 36 13-23 11 14h37l11-8 10 12 11-26 11 36 10-23 9 9h50l9-7 9 15 9-22 9 17 8-3h72" stroke="url(#signal-stroke)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+
+          <form id="converter-form" class="converter app-frame" aria-labelledby="workspace">
+            <div class="app-bar">
+              <div class="app-title">
+                <span class="app-glyph"><svg class="icon" aria-hidden="true"><use href="#icon-signal"></use></svg></span>
+                <p id="workspace" class="workspace-title" tabindex="-1">转换文件</p>
+              </div>
+              <span class="format-rate"><strong>320</strong><span>kbps</span></span>
+            </div>
+
+            <div class="app-body">
+              <input id="file-input" type="file" accept=".ncm,.uc" hidden>
+              <button id="dropzone" class="btn dropzone" type="button" aria-describedby="file-caption">
+                <span class="drop-icon"><svg class="icon" aria-hidden="true"><use id="drop-icon" href="#icon-upload"></use></svg></span>
+                <span id="file-title" class="drop-title">拖入 .ncm 或 .uc 文件</span>
+                <span id="file-caption" class="drop-caption">或<span>选择文件</span></span>
+              </button>
+              <p class="field-error" id="file-error" role="alert" hidden></p>
+
+              <details id="cache-browser" class="cache-browser" hidden>
+                <summary>网易云缓存 <span id="cache-count"></span></summary>
+                <p id="cache-dir" class="cache-dir" hidden></p>
+                <div class="cache-actions">
+                  <button id="cache-pick" class="outline-button" type="button">选缓存目录</button>
+                  <button id="cache-refresh" class="outline-button" type="button">刷新</button>
+                  <button id="cache-use" class="outline-button cache-use" type="button" disabled>使用所选</button>
+                </div>
+                <p id="cache-status" class="cache-status" role="status"></p>
+                <ul id="cache-list" aria-label="缓存文件"></ul>
+              </details>
+              <label class="field-label" for="directory">保存目录</label>
+              <div class="folder-field field">
+                <input id="directory" type="text" name="directory" placeholder="输入文件夹路径" spellcheck="false" required>
+                <button class="btn btn--secondary outline-button" id="pick-folder" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-folder"></use></svg><span>选目录</span></button>
+              </div>
+              <button type="submit" class="btn primary-button" id="convert" disabled>
+                <span id="convert-label">转换为 MP3</span>
+                <svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h9"/><path class="m-arrow__head" d="M6 2l4 4-4 4"/></svg>
+              </button>
+            </div>
+
+            <div class="job" id="job" role="region" aria-label="转换状态" hidden>
+              <div class="job-top">
+                <span class="job-symbol" id="job-symbol" hidden><svg class="icon" aria-hidden="true"><use id="job-icon" href="#icon-check"></use></svg></span>
+                <div class="job-copy" aria-live="polite">
+                  <strong id="job-message">正在准备转换</strong>
+                  <span id="job-detail" hidden></span>
+                </div>
+                <span id="progress-label" class="progress-label" aria-hidden="true">0%</span>
+                <button class="btn btn--secondary outline-button open-folder" type="button" id="open-folder" hidden><svg class="icon" aria-hidden="true"><use href="#icon-folder"></use></svg>打开文件夹</button>
+              </div>
+              <progress id="progress" max="100" value="0" aria-label="转换进度"></progress>
+              <details id="job-errors" class="job-errors" hidden>
+                <summary id="job-error-count"></summary>
+                <ul id="job-error-list"></ul>
+              </details>
+            </div>
+          </form>
+        </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="settings" class="settings-dialog" aria-labelledby="settings-title">
+    <div class="settings-head">
+      <h2 id="settings-title">设置</h2>
+      <button id="close-settings" class="outline-button" type="button" autofocus>关闭</button>
+    </div>
+    <div class="settings-section">
+      <h3>保存目录</h3>
+      <p id="settings-folder"></p>
+      <div class="settings-actions">
+        <button id="settings-folder-pick" class="outline-button" type="button">更改目录</button>
+        <button id="settings-folder-reset" class="outline-button" type="button">恢复默认目录</button>
+      </div>
+      <p id="settings-message" role="status" hidden></p>
+    </div>
+    <div class="settings-section">
+      <h3>关于音轨转换 <span id="settings-version"></span></h3>
+      <p>批量将 .ncm 和 .uc 转为 320 kbps MP3。支持浏览缓存和检查完整性，转换在本机完成。</p>
+    </div>
+  </dialog>
+</body>
+</html>

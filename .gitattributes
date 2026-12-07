@@ -1,0 +1,7 @@
+* text=auto
+*.ps1 text eol=crlf
+*.cs text eol=crlf
+*.ico binary
+*.png binary
+*.jar binary
+*.woff2 binary
