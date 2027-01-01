@@ -7,23 +7,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-internal sealed class CacheFile
-{
-    internal readonly string Path;
-    internal readonly string Title;
-    internal readonly string Artist;
-    internal readonly DateTime Modified;
-    internal string Status = "待检查";
-
-    internal CacheFile(FileInfo file, string title, string artist = null)
-    {
-        Path = file.FullName;
-        Title = title;
-        Artist = artist;
-        Modified = file.LastWriteTimeUtc;
-    }
-}
-
 internal static class CacheLibrary
 {
     private const string Settings = @"Software\AudioConverter";
@@ -32,116 +15,84 @@ internal static class CacheLibrary
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"NetEase\CloudMusic")
     };
 
-    private static readonly HashSet<string> SkippedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-        "$Recycle.Bin", "System Volume Information", ".git", "node_modules"
-    };
-
-    internal static string[] Locations()
+    // Probe known library locations only. Walking entire drives on every refresh also
+    // visits unrelated applications and can keep slow/removable disks busy for minutes.
+    private static IEnumerable<string> Candidates()
     {
-        var found = new List<string>();
+        string saved = null;
         try
         {
             using (var key = Registry.CurrentUser.OpenSubKey(Settings))
-                if (key != null) found.Add(key.GetValue("CacheDirectory") as string);
+                if (key != null) saved = key.GetValue("CacheDirectory") as string;
         }
+        catch (IOException) { }
         catch (System.Security.SecurityException) { }
         catch (UnauthorizedAccessException) { }
-        foreach (string home in CloudFolders)
-        {
-            string cache = Path.Combine(home, "Cache");
-            if (ContainsCache(cache) || ContainsCache(Path.Combine(cache, "Cache"))) found.Add(cache);
-        }
-        return found.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    }
+        if (!string.IsNullOrWhiteSpace(saved)) yield return saved;
+        foreach (string home in CloudFolders) yield return Path.Combine(home, "Cache");
 
-    internal static IEnumerable<string> SearchRoots()
-    {
-        yield return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        yield return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        yield return Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
-        yield return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-        yield return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (!string.IsNullOrEmpty(profile))
-        {
-            yield return Path.Combine(profile, "Downloads");
-            yield return profile;
-        }
+        var roots = new List<string> {
+            Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Path.Combine(profile, "Downloads"), profile
+        };
         foreach (DriveInfo drive in DriveInfo.GetDrives())
         {
-            if ((drive.DriveType == DriveType.Fixed || drive.DriveType == DriveType.Removable) && drive.IsReady)
-                yield return drive.RootDirectory.FullName;
+            if (drive.DriveType == DriveType.Fixed && drive.IsReady)
+                roots.Add(drive.RootDirectory.FullName);
         }
+        foreach (string root in roots.Where(Path.IsPathRooted))
+            foreach (string name in new[] { "CloudMusic", @"NetEase\CloudMusic", "网易云音乐", "网易云", @"Music\CloudMusic" })
+                yield return Path.Combine(root, name);
     }
 
-    internal static void Discover(IEnumerable<string> roots, IEnumerable<string> known, Action<string> found,
-        CancellationToken cancellation)
+    internal static string[] Locations(CancellationToken cancellation)
     {
-        var directories = new HashSet<string>(known.Select(DirectoryKey), StringComparer.OrdinalIgnoreCase);
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pending = new Queue<string>();
-        foreach (string root in roots.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase)) pending.Enqueue(root);
-        string windows = DirectoryKey(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
-        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        string profiles = string.IsNullOrEmpty(profile) ? null : Path.GetDirectoryName(profile);
+        try { return Locate(Candidates(), cancellation); }
+        catch (IOException) { return new string[0]; }
+        catch (UnauthorizedAccessException) { return new string[0]; }
+        catch (System.Security.SecurityException) { return new string[0]; }
+    }
+
+    internal static string[] Locate(IEnumerable<string> candidates, CancellationToken cancellation)
+    {
+        var found = new List<string>();
+        var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string folder in candidates)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) continue;
+            string path = new DirectoryInfo(folder).FullName;
+            if (!tried.Add(path.TrimEnd('\\'))) continue;
+            if (Enumerate(path, false, cancellation).Any()) found.Add(path);
+        }
+        return found.ToArray();
+    }
+
+    private static IEnumerable<FileInfo> Enumerate(string folder, bool reportErrors, CancellationToken cancellation)
+    {
+        var pending = new Stack<DirectoryInfo>();
+        var root = new DirectoryInfo(folder);
+        pending.Push(root);
         while (pending.Count != 0)
         {
             cancellation.ThrowIfCancellationRequested();
-            string folder = pending.Dequeue();
-            string key = DirectoryKey(folder);
-            if (!visited.Add(key) || directories.Contains(key) || key.Equals(windows, StringComparison.OrdinalIgnoreCase)
-                    || key.Equals(profiles, StringComparison.OrdinalIgnoreCase)) continue;
-
-            bool hasCache = false;
-            try
+            var current = pending.Pop();
+            FileSystemInfo[] children;
+            try { children = current.GetFileSystemInfos(); }
+            catch (IOException) { if (reportErrors && current == root) throw; continue; }
+            catch (UnauthorizedAccessException) { if (reportErrors && current == root) throw; continue; }
+            foreach (var child in children)
             {
-                foreach (var item in new DirectoryInfo(folder).EnumerateFileSystemInfos())
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    var child = item as DirectoryInfo;
-                    if (child != null)
-                    {
-                        // Search only real directories here; redirected standard folders are already included as roots.
-                        if (!SkippedDirectories.Contains(child.Name) && (child.Attributes & FileAttributes.ReparsePoint) == 0)
-                            pending.Enqueue(child.FullName);
-                    }
-                    else if (!hasCache && LooksLikeCache(item.FullName)) hasCache = true;
-                }
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-            if (hasCache && directories.Add(key)) found(folder);
-        }
-    }
-
-    private static bool ContainsCache(string folder)
-    {
-        if (!Directory.Exists(folder)) return false;
-        try { return Directory.EnumerateFiles(folder).Any(LooksLikeCache); }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-    }
-
-    private static bool LooksLikeCache(string path)
-    {
-        if (!AudioConverter.Supported(path)) return false;
-        if (AudioConverter.CacheTrackId(Path.GetFileName(path)).Length != 0) return true;
-        if (!Path.GetExtension(path).Equals(".ncm", StringComparison.OrdinalIgnoreCase)) return false;
-        try
-        {
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-            {
-                var header = new byte[8];
-                return file.Read(header, 0, header.Length) == header.Length && Encoding.ASCII.GetString(header) == "CTENFDAM";
+                cancellation.ThrowIfCancellationRequested();
+                if ((child.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                var subfolder = child as DirectoryInfo;
+                if (subfolder != null) pending.Push(subfolder);
+                else if (AudioConverter.Supported(child.Name)) yield return (FileInfo)child;
             }
         }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-    }
-
-    private static string DirectoryKey(string path)
-    {
-        return path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
     internal static void Remember(string folder)
@@ -157,47 +108,54 @@ internal static class CacheLibrary
 
     internal static CacheFile[] Read(string folder, CancellationToken cancellation)
     {
-        var pending = new Stack<string>();
-        var found = new List<FileInfo>();
-        pending.Push(folder);
-        while (pending.Count != 0)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            var current = new DirectoryInfo(pending.Pop());
-            try
-            {
-                found.AddRange(current.EnumerateFiles().Where(file => AudioConverter.Supported(file.Name)));
-                foreach (var child in current.EnumerateDirectories())
-                    if ((child.Attributes & FileAttributes.ReparsePoint) == 0) pending.Push(child.FullName);
-            }
-            catch (IOException) { if (current.FullName == folder) throw; }
-            catch (UnauthorizedAccessException) { if (current.FullName == folder) throw; }
-        }
-
+        var found = Enumerate(folder, true, cancellation).OrderByDescending(f => f.LastWriteTimeUtc).ToArray();
+        if (found.Length == 0) return new CacheFile[0];
         string database = CloudFolders.Select(home => Path.Combine(home, @"Library\webdb.dat"))
             .FirstOrDefault(File.Exists);
         var tracks = new Dictionary<string, TrackInfo>();
         using (var titles = TrackTitles.Open(database))
         {
-            return found.OrderByDescending(file => file.LastWriteTimeUtc).Select(file => {
+            if (titles != null)
+            {
+                foreach (var file in found)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    string trackId = AudioConverter.CacheTrackId(file.Name);
+                    if (trackId.Length != 0 && !tracks.ContainsKey(trackId)) tracks.Add(trackId, titles.Find(trackId));
+                }
+                if (tracks.Values.Any(t => t.Title == null || t.Artist == null))
+                    titles.FillMissing(tracks, cancellation);
+            }
+            var downloads = titles == null || !found.Any(f => f.Extension.Equals(".ncm", StringComparison.OrdinalIgnoreCase))
+                ? null : titles.Downloads(cancellation);
+            return found.Select(file => {
                 cancellation.ThrowIfCancellationRequested();
                 string id = AudioConverter.CacheTrackId(file.Name);
-                if (id.Length == 0) return new CacheFile(file, Path.GetFileNameWithoutExtension(file.Name));
-                TrackInfo track;
-                if (!tracks.TryGetValue(id, out track))
+                if (id.Length == 0)
                 {
-                    track = titles == null ? new TrackInfo() : titles.Find(id);
-                    tracks.Add(id, track);
+                    TrackInfo download;
+                    if (downloads != null && downloads.TryGetValue(DownloadKey(file.Name, file.Length), out download)
+                        && download != null)
+                        return new CacheFile(file, download.Title, download.Artist, download.Quality);
+                    return new CacheFile(file);
                 }
+                TrackInfo track;
+                if (!tracks.TryGetValue(id, out track)) track = new TrackInfo();
                 return new CacheFile(file, track.Title ?? "歌曲 ID " + id, track.Artist);
             }).ToArray();
         }
+    }
+
+    private static string DownloadKey(string name, long bytes)
+    {
+        return Path.GetFileName(name) + "|" + bytes;
     }
 
     private sealed class TrackInfo
     {
         internal string Title;
         internal string Artist;
+        internal string Quality;
     }
 
     private sealed class TrackTitles : IDisposable
@@ -234,6 +192,63 @@ internal static class CacheLibrary
             catch (EntryPointNotFoundException) { }
             if (database != IntPtr.Zero) sqlite3_close(database);
             return null;
+        }
+
+        // The main library and recent-history tables only cover a subset of
+        // the user's files. Read the local song-detail responses once per scan.
+        internal void FillMissing(Dictionary<string, TrackInfo> tracks, CancellationToken cancellation)
+        {
+            const string sql = "SELECT json_extract(s.value, '$.id'), json_extract(s.value, '$.name'), "
+                + "(SELECT group_concat(json_extract(a.value,'$.name'), ' / ') FROM json_each("
+                + "COALESCE(json_extract(s.value,'$.ar'),json_extract(s.value,'$.artists'),'[]')) a WHERE a.type='object') "
+                + "FROM requestCache r, json_each(CASE WHEN json_valid(json_extract(r.jsonStr,'$.cache')) "
+                + "THEN json_extract(r.jsonStr,'$.cache') END, '$.songs') s "
+                + "WHERE r.id LIKE '%song/detail%' AND json_valid(r.jsonStr) AND s.type='object'";
+            IntPtr statement;
+            if (sqlite3_prepare_v2(database, Utf8(sql), -1, out statement, IntPtr.Zero) != 0) return;
+            try
+            {
+                while (sqlite3_step(statement) == 100)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    string id = ReadText(statement, 0);
+                    TrackInfo track;
+                    if (id == null || !tracks.TryGetValue(id, out track)) continue;
+                    if (track.Title == null) track.Title = ReadText(statement, 1);
+                    if (track.Artist == null) track.Artist = ReadText(statement, 2);
+                }
+            }
+            finally { sqlite3_finalize(statement); }
+        }
+
+        // A song ID can have several encodings. Only trust an unambiguous
+        // download record with the same file name AND byte size.
+        internal Dictionary<string, TrackInfo> Downloads(CancellationToken cancellation)
+        {
+            var rows = new Dictionary<string, TrackInfo>(StringComparer.OrdinalIgnoreCase);
+            const string query = "SELECT newRelativePath, size, trackName, artistName, "
+                + "json_extract(jsonStr,'$.bitrate'), json_extract(jsonStr,'$.realSuffix') "
+                + "FROM offlineTrack WHERE json_valid(jsonStr) AND size > 0";
+            IntPtr statement;
+            if (sqlite3_prepare_v2(database, Utf8(query), -1, out statement, IntPtr.Zero) != 0) return rows;
+            try
+            {
+                while (sqlite3_step(statement) == 100)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    string path = ReadText(statement, 0);
+                    long size;
+                    if (path == null || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0
+                        || !long.TryParse(ReadText(statement, 1), out size)) continue;
+                    string key = DownloadKey(path, size);
+                    rows[key] = rows.ContainsKey(key) ? null : new TrackInfo {
+                        Title = ReadText(statement, 2), Artist = ReadText(statement, 3),
+                        Quality = CacheFile.DownloadQuality(ReadText(statement, 4), ReadText(statement, 5))
+                    };
+                }
+            }
+            finally { sqlite3_finalize(statement); }
+            return rows;
         }
 
         internal TrackInfo Find(string id)
