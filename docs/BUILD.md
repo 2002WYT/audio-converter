@@ -15,6 +15,8 @@ New-Item -ItemType Directory -Force .build | Out-Null
 
 在仓库根目录运行 `.\tests\windows-library.ps1`，可测试目录发现、搜索、筛选、音质标记和排序。测试只在 `.build` 中建立占位文件，无需安装网易云音乐。
 
+如已安装 FFmpeg 和 ffprobe，可运行 `.\tests\windows-export.ps1`。脚本生成五种短静音文件，检查原格式导出是否逐字节一致、MP3 是否为 320 kbps，以及同名、失败和进度处理。正常使用 Windows 版无需安装 FFmpeg。
+
 ## Android APK
 
 准备 JDK 21、可从 `py -3` 运行的 Python 3，以及 Android SDK。把 JDK 的 `bin` 加入 `PATH`，并设置 `ANDROID_HOME` 指向 SDK 目录。

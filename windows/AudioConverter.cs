@@ -17,7 +17,8 @@ internal sealed class ConversionBatch
     internal int Converted;
     internal readonly List<string> Errors = new List<string>();
 
-    internal static ConversionBatch Run(string[] paths, string folder, Action<int, string> progress)
+    internal static ConversionBatch Run(string[] paths, string folder, Action<int, string> progress,
+        bool preserveStandardAudio = true)
     {
         var result = new ConversionBatch();
         for (int index = 0; index < paths.Length; index++)
@@ -31,7 +32,9 @@ internal sealed class ConversionBatch
             update(0, "正在读取音频");
             try
             {
-                result.LastOutput = AudioConverter.ConvertFile(path, folder, update);
+                result.LastOutput = StandardAudio.Supported(path)
+                    ? StandardAudio.Export(path, folder, preserveStandardAudio, update)
+                    : AudioConverter.ConvertFile(path, folder, update);
                 result.Converted++;
             }
             catch (Exception error)
